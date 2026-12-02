@@ -1,26 +1,21 @@
-// messenger-script.js
-document.addEventListener('DOMContentLoaded', async function() {
-    // Инициализация криптографии
-    await LetoCrypto.init();
+document.addEventListener('DOMContentLoaded', function() {
 
     const MY_SUPABASE_URL = "https://rvmtghettsndnnhdeasx.supabase.co";
-    // Используем публичный ключ для анонимного чтения/записи, если RLS настроен правильно
-    // В идеале здесь должен быть токен авторизации пользователя
-    const ANON_KEY = "sb_publishable_GQxHLUlRpEVdmFeq_UKcqA_PPdYfm_Q"; 
+    const MY_SERVER_KEY   = "sb_publishable_GQxHLUlRpEVdmFeq_UKcqA_PPdYfm_Q";
 
     const SUPABASE_MSG_URL      = MY_SUPABASE_URL + "/rest/v1/messages";
     const SUPABASE_ROOMS_URL    = MY_SUPABASE_URL + "/rest/v1/rooms";
     const SUPABASE_PROFILES_URL = MY_SUPABASE_URL + "/rest/v1/profiles";
 
     const HEADERS = {
-        "apikey": ANON_KEY,
-        "Authorization": "Bearer " + ANON_KEY,
+        "apikey": MY_SERVER_KEY,
+        "Authorization": "Bearer " + MY_SERVER_KEY,
         "Content-Type": "application/json",
         "Prefer": "return=representation"
     };
     const HEADERS_GET = {
-        "apikey": ANON_KEY,
-        "Authorization": "Bearer " + ANON_KEY
+        "apikey": MY_SERVER_KEY,
+        "Authorization": "Bearer " + MY_SERVER_KEY
     };
 
     const CACHE_MESSAGES_KEY = 'leto_cache_messages';
@@ -52,52 +47,7 @@ document.addEventListener('DOMContentLoaded', async function() {
     const currentActiveUser = localStorage.getItem('leto_active_user');
     if (!currentActiveUser) { window.location.replace("index.html"); return; }
 
-    // Ключ должен быть в sessionStorage (пользователь залогинился на этом табе)
-    if (!LetoCrypto.hasSessionKey()) { 
-        // Если ключа нет, пробуем инициировать заново
-        await LetoCrypto.init();
-        if (!LetoCrypto.hasSessionKey()) {
-             window.location.replace("index.html"); 
-             return; 
-        }
-    }
-
-    // =========================================================
-    // КЛЮЧИ ЧАТОВ И ХЕЛПЕРЫ
-    // =========================================================
-    const chatKeyCache = {};
-
-    async function getChatKey(chatType, target) {
-        const id = chatType + '|' + target;
-        if (chatKeyCache[id]) return chatKeyCache[id];
-        
-        // Получаем или генерируем ключ для чата
-        const key = await LetoCrypto.deriveChatKey(target);
-        chatKeyCache[id] = key;
-        return key;
-    }
-
-    async function encryptChat(text, chatType, target) {
-        if (!text) return text;
-        const key = await getChatKey(chatType, target);
-        return LetoCrypto.encryptWithKey(key, text);
-    }
-
-    async function decryptChat(ciphertext, chatType, target) {
-        if (!ciphertext || typeof ciphertext !== 'string') return ciphertext;
-        if (!ciphertext.startsWith('v1:')) return ciphertext;
-        const key = await getChatKey(chatType, target);
-        return LetoCrypto.decryptWithKey(key, ciphertext);
-    }
-
-    async function decryptMessageList(messages, chatType, target) {
-        const out = [];
-        for (const m of messages) {
-            out.push({ ...m, text: await decryptChat(m.text, chatType, target) });
-        }
-        return out;
-    }
-
+    // Флаг «Хранить сообщения и чаты навсегда» (включается в Настройках)
     function isKeepCacheForever() {
         return LocalStore.get('keep_cache_forever', true) !== false;
     }
@@ -112,17 +62,23 @@ document.addEventListener('DOMContentLoaded', async function() {
             if (rows && rows[0]) {
                 const userVersion = rows[0].app_version || '0.0.0';
                 const notifyEnabled = rows[0].update_notifications === true;
+                
                 if (userVersion !== APP_STORE_CONFIG.latestVersion && notifyEnabled) {
                     const banner = document.getElementById('update-banner');
                     if (banner) {
                         banner.style.display = 'block';
                         document.body.classList.add('has-update');
-                        banner.addEventListener('click', () => window.location.replace('store.html'));
+                        banner.addEventListener('click', () => {
+                            window.location.replace('store.html');
+                        });
                     }
                 }
             }
-        } catch (e) { console.warn('Ошибка проверки обновлений:', e); }
+        } catch (e) {
+            console.warn('Ошибка проверки обновлений:', e);
+        }
     }
+    
     checkAppUpdate();
 
     function applyAppIcon(iconPath) {
@@ -140,15 +96,21 @@ document.addEventListener('DOMContentLoaded', async function() {
 
         const manifestLink = document.getElementById('app-manifest') || document.querySelector("link[rel='manifest']");
         if (manifestLink) {
-            fetch('manifest.json').then(res => res.json()).then(manifest => {
-                manifest.icons = [
-                    { "src": iconPath, "sizes": "192x192", "type": "image/png" },
-                    { "src": iconPath, "sizes": "512x512", "type": "image/png" }
-                ];
-                const blob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
-                manifestLink.setAttribute('href', URL.createObjectURL(blob));
-            }).catch(() => {});
+            fetch('manifest.json')
+                .then(res => res.json())
+                .then(manifest => {
+                    manifest.icons = [
+                        { "src": iconPath, "sizes": "192x192", "type": "image/png" },
+                        { "src": iconPath, "sizes": "512x512", "type": "image/png" }
+                    ];
+                    const stringManifest = JSON.stringify(manifest);
+                    const blob = new Blob([stringManifest], { type: 'application/json' });
+                    const manifestURL = URL.createObjectURL(blob);
+                    manifestLink.setAttribute('href', manifestURL);
+                })
+                .catch(e => console.warn('Не удалось обновить манифест:', e));
         }
+
         if (window.median && typeof window.median.setAppIcon === 'function') {
             try { window.median.setAppIcon(iconPath); } catch(e) {}
         }
@@ -161,7 +123,9 @@ document.addEventListener('DOMContentLoaded', async function() {
         try {
             const aliases = JSON.parse(localStorage.getItem('leto_contact_aliases') || '{}');
             return aliases[username] || username;
-        } catch (e) { return username; }
+        } catch (e) {
+            return username;
+        }
     }
 
     DeviceApproval.startPollingAsTrustedDevice(currentActiveUser, (payload) => {
@@ -171,6 +135,7 @@ document.addEventListener('DOMContentLoaded', async function() {
     function showDeviceApprovalScreen(payload) {
         if (document.getElementById('device-approval-overlay')) return;
         if (!payload || !payload.code) return;
+
         const requestId = payload.request_id || null;
 
         const overlay = document.createElement('div');
@@ -180,9 +145,14 @@ document.addEventListener('DOMContentLoaded', async function() {
             <div class="device-approval-card">
                 <div class="device-approval-icon">🔐</div>
                 <h3 class="device-approval-title">Подтвердите вход</h3>
-                <p class="device-approval-text">Кто-то пытается войти в ваш аккаунт «Лето». Если это вы — нажмите на цифры в правильном порядке.</p>
+                <p class="device-approval-text">
+                    Кто-то пытается войти в ваш аккаунт «Лето».
+                    Если это вы — нажмите на цифры в правильном порядке.
+                </p>
                 <div class="device-approval-digits" id="approval-digits">
-                    ${String(payload.code).split('').map(d => `<button class="approval-digit-btn" data-digit="${d}">${d}</button>`).join('')}
+                    ${String(payload.code).split('').map(d => `
+                        <button class="approval-digit-btn" data-digit="${d}">${d}</button>
+                    `).join('')}
                 </div>
                 <div class="device-approval-status" id="approval-status"></div>
                 <div class="device-approval-actions">
@@ -204,6 +174,7 @@ document.addEventListener('DOMContentLoaded', async function() {
             btn.addEventListener('click', () => {
                 entered.push(btn.getAttribute('data-digit'));
                 btn.classList.add('pressed');
+
                 if (entered.length === correct.length) {
                     const ok = entered.every((d, i) => d === correct[i]);
                     if (ok) {
@@ -234,7 +205,9 @@ document.addEventListener('DOMContentLoaded', async function() {
     } catch (e) {}
 
     function saveAvatarCache() {
-        try { localStorage.setItem(AVATAR_CACHE_KEY, JSON.stringify(avatarCache)); } catch (e) {}
+        try {
+            localStorage.setItem(AVATAR_CACHE_KEY, JSON.stringify(avatarCache));
+        } catch (e) {}
     }
 
     async function fetchAvatarUrl(username) {
@@ -252,7 +225,9 @@ document.addEventListener('DOMContentLoaded', async function() {
                 saveAvatarCache();
             }
             return url;
-        } catch (e) { return ''; }
+        } catch (e) {
+            return '';
+        }
     }
 
     function setAvatarOnElement(el, url, fallbackName) {
@@ -279,6 +254,7 @@ document.addEventListener('DOMContentLoaded', async function() {
     function applyAvatarFast(el, username) {
         if (!el) return;
         if (!username) { setAvatarOnElement(el, '', ''); return; }
+
         if (username === currentActiveUser) {
             const localUrl = LocalStore.get('avatar_url', '');
             if (localUrl) { setAvatarOnElement(el, localUrl, username); return; }
@@ -288,14 +264,19 @@ document.addEventListener('DOMContentLoaded', async function() {
             setAvatarOnElement(el, cached, username);
         } else {
             setAvatarOnElement(el, '', username);
-            fetchAvatarUrl(username).then(url => { if (url) setAvatarOnElement(el, url, username); });
+            fetchAvatarUrl(username).then(url => {
+                if (url) setAvatarOnElement(el, url, username);
+            });
         }
     }
 
     (async function preloadMyAvatar() {
         delete avatarCache[currentActiveUser];
         const localUrl = LocalStore.get('avatar_url', '');
-        if (localUrl) { avatarCache[currentActiveUser] = localUrl; applyUserAppearance(); }
+        if (localUrl) {
+            avatarCache[currentActiveUser] = localUrl;
+            applyUserAppearance();
+        }
         try {
             const res = await fetch(
                 SUPABASE_PROFILES_URL + "?username=eq." + encodeURIComponent(currentActiveUser) + "&select=avatar_url",
@@ -314,8 +295,11 @@ document.addEventListener('DOMContentLoaded', async function() {
     function applyUserAppearance() {
         const theme = LocalStore.get('theme', 'light');
         let actual = theme;
-        if (theme === 'system') actual = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        if (theme === 'system') {
+            actual = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
         document.documentElement.setAttribute('data-theme', actual);
+
         document.documentElement.style.setProperty('--primary-color', LocalStore.get('accent_color', '#007aff'));
         document.documentElement.style.setProperty('--message-font-size', LocalStore.get('font_size', 15) + 'px');
 
@@ -363,8 +347,13 @@ document.addEventListener('DOMContentLoaded', async function() {
         }
     };
 
-    if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
-    setTimeout(() => MedianBridge.subscribeToTopic('user_' + currentActiveUser), 2000);
+    if ("Notification" in window && Notification.permission === "default") {
+        Notification.requestPermission();
+    }
+
+    setTimeout(() => {
+        MedianBridge.subscribeToTopic('user_' + currentActiveUser);
+    }, 2000);
 
     function playSound(type) {
         if (isQuietHours()) return;
@@ -390,8 +379,56 @@ document.addEventListener('DOMContentLoaded', async function() {
         return h * 60 + m;
     }
 
-    // Email-уведомления отключены (email теперь зашифрован)
-    async function sendEmailNotification(msg) { return false; }
+    async function sendEmailNotification(msg) {
+        const recipient = msg.receiver;
+        if (!recipient) return false;
+        let profile = null;
+        try {
+            const res = await fetch(
+                SUPABASE_PROFILES_URL + "?username=eq." + encodeURIComponent(recipient) +
+                "&select=notify_email,notify_email_enabled,email_verified,last_active",
+                { method: "GET", headers: HEADERS_GET }
+            );
+            const rows = await res.json();
+            if (rows && rows[0]) profile = rows[0];
+        } catch (e) { return false; }
+
+        if (!profile) return false;
+        if (profile.notify_email_enabled !== true) return false;
+        if (profile.email_verified !== true) return false;
+        if (!profile.notify_email) return false;
+
+        if (profile.last_active) {
+            const lastActiveMs = new Date(profile.last_active).getTime();
+            const diffSec = (Date.now() - lastActiveMs) / 1000;
+            if (diffSec < 40) {
+                return false;
+            }
+        }
+
+        try {
+            const emailRes = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    service_id: "service_v9f6zor",
+                    template_id: "template_bpfaocd",
+                    user_id: "S1NP5cFz0W79QnOiK",
+                    template_params: {
+                        to_email: profile.notify_email,
+                        from_name: msg.sender,
+                        message_text: msg.type === 'text' ? msg.text : '📎 Вложение',
+                        chat_type: msg.chat_type,
+                        chat_link: window.location.origin + '/messenger.html'
+                    }
+                })
+            });
+            return emailRes.ok;
+        } catch (e) {
+            console.warn('Ошибка отправки email:', e);
+            return false;
+        }
+    }
 
     const VERIFIED_USERS = ['алексей', 'тестовый', 'поддержка'];
     function isVerifiedUser(name) {
@@ -402,6 +439,7 @@ document.addEventListener('DOMContentLoaded', async function() {
     const svgTickClock = `<svg viewBox="0 0 24 24" fill="none" style="width:13px;height:13px;"><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z" fill="#8c9197"/></svg>`;
     const svgTickSingle = `<svg viewBox="0 0 24 24" fill="none" style="width:13px;height:13px;"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z" fill="#8c9197"/></svg>`;
     const svgTickDouble = `<svg viewBox="0 0 24 24" fill="none" style="width:13px;height:13px;"><path d="M18 7l-1.41-1.41L9 13.17 5.41 9.59 4 11l5 5 9-9zM22 7l-1.41-1.41L13 13.17l-1.59-1.59L10 13l3 3 9-9z" fill="#4bb34b"/></svg>`;
+    
     const svgSettings = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:20px;height:20px;color:var(--text-muted);"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>`;
 
     const activeUsernameEl     = document.getElementById('active-username');
@@ -478,7 +516,11 @@ document.addEventListener('DOMContentLoaded', async function() {
         try {
             localStorage.setItem(CACHE_MESSAGES_KEY, JSON.stringify(arr));
         } catch (e) {
-            try { localStorage.setItem(CACHE_MESSAGES_KEY, JSON.stringify(arr.slice(-2000))); } catch (e2) {}
+            // Если места нет — ужимаем до последних 2000
+            try {
+                const trimmed = arr.slice(-2000);
+                localStorage.setItem(CACHE_MESSAGES_KEY, JSON.stringify(trimmed));
+            } catch (e2) {}
         }
     }
     function readCacheChats() {
@@ -489,14 +531,19 @@ document.addEventListener('DOMContentLoaded', async function() {
         try { localStorage.setItem(CACHE_CHATS_KEY, JSON.stringify(obj)); } catch (e) {}
     }
 
-    function cacheKey(chatType, target) { return chatType + ':' + target; }
+    function cacheKey(chatType, target) {
+        return chatType + ':' + target;
+    }
 
     function saveMessagesToCache(chatType, target, messages) {
         if (!Array.isArray(messages)) return;
         const cache = readCacheMessages();
         const key = cacheKey(chatType, target);
+
         const filtered = cache.filter(m => m.__cacheKey !== key);
-        messages.forEach(m => filtered.push({ ...m, __cacheKey: key }));
+        messages.forEach(m => {
+            filtered.push({ ...m, __cacheKey: key });
+        });
         writeCacheMessages(filtered);
     }
 
@@ -517,11 +564,16 @@ document.addEventListener('DOMContentLoaded', async function() {
         return cache[chatType] || [];
     }
 
+    // Уникальный ключ сообщения: настоящий id, иначе временный
     function msgKey(m) {
         if (m.id && !String(m.id).startsWith('temp_')) return 'id:' + m.id;
         return 'tmp:' + m.created_at + '|' + m.sender + '|' + (m.text || '').slice(0, 80);
     }
 
+    // Слияние кэша и сервера без удаления кэша:
+    // — серверные перекрывают кэш (is_read, правки текста подхватываются)
+    // — прочие кэшированные остаются (даже если их уже нет на сервере)
+    // — «ещё отправляется» переносим как есть
     function mergeMessages(cached, server) {
         const map = new Map();
         cached.forEach(m => { if (!m.is_sending) map.set(msgKey(m), m); });
@@ -556,6 +608,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         if (!container) return;
         const toast = document.createElement('div');
         toast.className = 'leto-toast';
+        
         toast.innerHTML = `<div class="leto-toast-icon">💬</div><div class="leto-toast-text">${text}</div>`;
         toast.addEventListener('click', () => {
             if (chatName) {
@@ -587,11 +640,17 @@ document.addEventListener('DOMContentLoaded', async function() {
         fetch(SUPABASE_PROFILES_URL + "?username=eq." + encodeURIComponent(currentActiveUser), {
             method: "PATCH", headers: HEADERS,
             body: JSON.stringify({ last_active: new Date().toISOString() })
-        }).then(res => res.json()).then(rows => {
+        })
+        .then(res => res.json())
+        .then(rows => {
             if (!rows || rows.length === 0) {
                 return fetch(SUPABASE_PROFILES_URL, {
                     method: "POST", headers: HEADERS,
-                    body: JSON.stringify({ username: currentActiveUser, last_active: new Date().toISOString(), status: null })
+                    body: JSON.stringify({
+                        username: currentActiveUser,
+                        last_active: new Date().toISOString(),
+                        status: null
+                    })
                 });
             }
         }).catch(() => {});
@@ -606,24 +665,30 @@ document.addEventListener('DOMContentLoaded', async function() {
     }
 
     // =========================================================
-    // СПИСОК ЧАТОВ
+    // СПИСОК ЧАТОВ — сначала кэш, потом фоновое обновление
     // =========================================================
     function loadChats() {
         if (!chatsListTarget) return;
+
         const keepForever = isKeepCacheForever();
         const cachedChats = getChatsFromCache(currentChatType);
         const hasRendered = !!chatsListTarget.querySelector('.chat-card');
 
-        if (keepForever && cachedChats.length > 0 && !hasRendered) renderChatsList(cachedChats);
-        else if (!hasRendered && cachedChats.length === 0) chatsListTarget.innerHTML = '<div class="status-message">Загрузка чатов...</div>';
+        // Мгновенно показываем кэш (только на первом рендере, чтобы не мигало при поллинге)
+        if (keepForever && cachedChats.length > 0 && !hasRendered) {
+            renderChatsList(cachedChats);
+        } else if (!hasRendered && cachedChats.length === 0) {
+            chatsListTarget.innerHTML = '<div class="status-message">Загрузка чатов...</div>';
+        }
 
+        // Фоново обновляем с сервера
         const url = currentChatType === 'contact'
             ? SUPABASE_MSG_URL + "?chat_type=eq.contact&or=(sender.eq." + encodeURIComponent(currentActiveUser) + ",receiver.eq." + encodeURIComponent(currentActiveUser) + ")&order=created_at.desc"
             : SUPABASE_ROOMS_URL + "?type=eq." + currentChatType + "&order=created_at.desc";
 
         fetch(url, { method: "GET", headers: HEADERS_GET })
         .then(res => res.json())
-        .then(async (data) => {
+        .then(data => {
             let serverRenderData = [];
 
             if (!data || data.length === 0) {
@@ -648,40 +713,37 @@ document.addEventListener('DOMContentLoaded', async function() {
                 });
                 const sorted = Object.entries(byUser).sort((a,b) => b[1].lastDate - a[1].lastDate);
                 sorted.forEach(([name]) => { fetchAvatarUrl(name); });
-
-                for (const [name, info] of sorted) {
-                    const isText = info.lastMsg.type === 'text';
-                    let subtitle = '📎 Вложение';
-                    if (isText) {
-                        try { subtitle = await decryptChat(info.lastMsg.text, 'contact', name) || '🔒'; }
-                        catch (e) { subtitle = '🔒'; }
-                    }
-                    serverRenderData.push({
-                        name, displayName: getContactAlias(name), subtitle,
-                        avatar: '', creator: '', unread: info.unread, verified: false, type: 'contact'
-                    });
-                }
+                serverRenderData = sorted.map(([name, info]) => ({
+                    name: name,
+                    displayName: getContactAlias(name),
+                    subtitle: (info.lastMsg.type === 'text') ? info.lastMsg.text : '📎 Вложение',
+                    avatar: '',
+                    creator: '',
+                    unread: info.unread,
+                    verified: false,
+                    type: 'contact'
+                }));
             } else {
-                for (const room of data) {
-                    serverRenderData.push({
-                        name: room.name,
-                        displayName: room.name,
-                        subtitle: room.description || "Нет описания",
-                        avatar: room.avatar_url || '',
-                        creator: room.creator,
-                        unread: unreadByChat[room.name] || 0,
-                        verified: room.verified === true,
-                        type: currentChatType
-                    });
-                }
+                serverRenderData = data.map(room => ({
+                    name: room.name,
+                    displayName: room.name,
+                    subtitle: room.description || "Нет описания",
+                    avatar: room.avatar_url || '',
+                    creator: room.creator,
+                    unread: unreadByChat[room.name] || 0,
+                    verified: room.verified === true,
+                    type: currentChatType
+                }));
             }
 
+            // Слияние: сервер сверху, из кэша добавляем те, которых на сервере уже нет
             let finalData = serverRenderData;
             if (keepForever) {
                 const serverNames = new Set(serverRenderData.map(c => c.name));
                 const extraFromCache = cachedChats.filter(c => !serverNames.has(c.name));
                 finalData = serverRenderData.concat(extraFromCache);
             }
+
             saveChatsToCache(currentChatType, finalData);
             renderChatsList(finalData);
         }).catch(() => {
@@ -716,9 +778,13 @@ document.addEventListener('DOMContentLoaded', async function() {
             </div>
             ${unreadBadge}
         `;
+
         const avatarEl = card.querySelector('.chat-card-avatar');
-        if (currentChatType === 'contact') applyAvatarFast(avatarEl, name);
-        else setAvatarOnElement(avatarEl, avatarUrl, name);
+        if (currentChatType === 'contact') {
+            applyAvatarFast(avatarEl, name);
+        } else {
+            setAvatarOnElement(avatarEl, avatarUrl, name);
+        }
 
         card.addEventListener('click', function() {
             activeChatTarget = name;
@@ -745,18 +811,29 @@ document.addEventListener('DOMContentLoaded', async function() {
         fetch(SUPABASE_ROOMS_URL + "?name=eq." + encodeURIComponent(chatName), { method: "GET", headers: HEADERS_GET })
         .then(res => res.json())
         .then(rooms => {
-            if (!rooms || !rooms[0]) { activeChatCreator = null; activeRoomData = null; proceedOpeningWorkspace(chatName); return; }
+            if (!rooms || !rooms[0]) {
+                activeChatCreator = null;
+                activeRoomData = null;
+                proceedOpeningWorkspace(chatName);
+                return;
+            }
             const room = rooms[0];
             activeChatCreator = room.creator;
             activeRoomData = room;
+
             const isChannel = (currentChatType === 'channel');
             const isOwner = (room.creator === currentActiveUser);
             const members = room.members || [];
             const isMember = members.includes(currentActiveUser);
             const canRead = isChannel ? true : (isMember || isOwner);
-            if (!canRead) { showGroupDenied(chatName); return; }
+
+            if (!canRead) {
+                showGroupDenied(chatName);
+                return;
+            }
             proceedOpeningWorkspace(chatName);
-        }).catch(() => proceedOpeningWorkspace(chatName));
+        })
+        .catch(() => proceedOpeningWorkspace(chatName));
     }
 
     function showGroupDenied(chatName) {
@@ -770,10 +847,13 @@ document.addEventListener('DOMContentLoaded', async function() {
         const displayName = getContactAlias(chatName);
         if (targetChatNameEl) targetChatNameEl.innerHTML = displayName;
         if (appContainer) appContainer.classList.add('show-chat');
+
         if (roomSettingsBtn) roomSettingsBtn.style.display = 'none';
         if (statusTextEl) statusTextEl.style.display = 'none';
+
         const headerAvatarEl = document.querySelector('.chat-header-avatar');
         if (headerAvatarEl) applyAvatarFast(headerAvatarEl, chatName);
+
         if (mainMessageField) {
             mainMessageField.style.display = 'block';
             mainMessageField.disabled = true;
@@ -783,6 +863,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         setVisible(sendBtn, false);
         setVisible(clipBtn, false);
         setVisible(micBtn, false);
+
         lastMessagesCount = -1;
         lastWasCacheOnly = false;
         clearInterval(refreshInterval);
@@ -796,30 +877,45 @@ document.addEventListener('DOMContentLoaded', async function() {
 
         const displayName = getContactAlias(chatName);
         const isVerUser = isVerifiedUser(chatName);
+        
         if (targetChatNameEl) targetChatNameEl.innerHTML = displayName + (isVerUser ? svgVerified : '');
         if (appContainer) appContainer.classList.add('show-chat');
 
         const isOwner = (currentChatType !== 'contact' && activeChatCreator === currentActiveUser);
+
         if (roomSettingsBtn) {
-            if (isOwner && (currentChatType === 'group' || currentChatType === 'channel')) roomSettingsBtn.style.display = 'flex';
-            else roomSettingsBtn.style.display = 'none';
+            if (isOwner && (currentChatType === 'group' || currentChatType === 'channel')) {
+                roomSettingsBtn.style.display = 'flex';
+            } else {
+                roomSettingsBtn.style.display = 'none';
+            }
         }
 
         const headerAvatarEl = document.querySelector('.chat-header-avatar');
 
         if (currentChatType === 'contact') {
             if (headerAvatarEl) applyAvatarFast(headerAvatarEl, chatName);
+
             mainMessageField.style.display = '';
             mainMessageField.disabled = false;
             mainMessageField.placeholder = "Напишите сообщение...";
             setVisible(sendBtn, true);
             setVisible(clipBtn, true);
             setVisible(micBtn, true);
+
             markChatAsRead(chatName);
-            if (statusTextEl) { statusTextEl.style.display = 'block'; statusTextEl.textContent = 'загрузка...'; refreshContactStatus(chatName); }
+            if (statusTextEl) {
+                statusTextEl.style.display = 'block';
+                statusTextEl.textContent = 'загрузка...';
+                refreshContactStatus(chatName);
+            }
+
             clearInterval(refreshInterval);
             loadMessages();
-            refreshInterval = setInterval(() => { loadMessages(); refreshContactStatus(chatName); }, 3000);
+            refreshInterval = setInterval(() => {
+                loadMessages();
+                refreshContactStatus(chatName);
+            }, 3000);
             return;
         }
 
@@ -830,16 +926,27 @@ document.addEventListener('DOMContentLoaded', async function() {
             const room = rooms[0];
             activeRoomData = room;
             activeChatCreator = room.creator;
+
             const members = room.members || [];
             const isMember = members.includes(currentActiveUser);
             const isChannel = (currentChatType === 'channel');
             const isOwnerLocal = (room.creator === currentActiveUser);
-            const verRoom = room.verified ? svgVerified : '';
-            if (isChannel) targetChatNameEl.innerHTML = `${displayName}${verRoom}`;
-            else targetChatNameEl.innerHTML = `${displayName}${verRoom} <span class="chat-header-count">· ${members.length} участников</span>`;
-            if (headerAvatarEl) setAvatarOnElement(headerAvatarEl, room.avatar_url, chatName);
 
-            let canWrite = isChannel ? isOwnerLocal : (isMember || isOwnerLocal);
+            const verRoom = room.verified ? svgVerified : '';
+            if (isChannel) {
+                targetChatNameEl.innerHTML = `${displayName}${verRoom}`;
+            } else {
+                targetChatNameEl.innerHTML = `${displayName}${verRoom} <span class="chat-header-count">· ${members.length} участников</span>`;
+            }
+
+            if (headerAvatarEl) {
+                setAvatarOnElement(headerAvatarEl, room.avatar_url, chatName);
+            }
+
+            let canWrite = false;
+            if (isChannel) canWrite = isOwnerLocal;
+            else canWrite = isMember || isOwnerLocal;
+
             if (canWrite) {
                 mainMessageField.style.display = '';
                 mainMessageField.disabled = false;
@@ -851,13 +958,16 @@ document.addEventListener('DOMContentLoaded', async function() {
                 mainMessageField.style.display = 'block';
                 mainMessageField.disabled = true;
                 mainMessageField.value = "";
-                mainMessageField.placeholder = isChannel ? "🔒 Только администраторы могут писать сюда" : "🔒 Вы не участник группы";
+                if (isChannel) mainMessageField.placeholder = "🔒 Только администраторы могут писать сюда";
+                else mainMessageField.placeholder = "🔒 Вы не участник группы";
                 setVisible(sendBtn, false);
                 setVisible(clipBtn, false);
                 setVisible(micBtn, false);
             }
+
             if (isChannel || isMember || isOwnerLocal) markChatAsRead(chatName);
             if (statusTextEl) statusTextEl.style.display = 'none';
+
             loadMessages();
             clearInterval(refreshInterval);
             refreshInterval = setInterval(() => { loadMessages(); }, 3000);
@@ -877,19 +987,35 @@ document.addEventListener('DOMContentLoaded', async function() {
             const p = profiles[0];
             const la = p.last_active ? new Date(p.last_active) : new Date(0);
             const diffSec = (new Date() - la) / 1000;
-            if (p.status === 'typing') { statusTextEl.textContent = 'печатает...'; statusTextEl.classList.add('online'); }
-            else if (p.status === 'recording') { statusTextEl.textContent = 'записывает голосовое...'; statusTextEl.classList.add('online'); }
-            else if (diffSec < 40) { statusTextEl.textContent = '• в сети'; statusTextEl.classList.add('online'); }
-            else if (diffSec < 300) { statusTextEl.textContent = 'был(а) недавно'; statusTextEl.classList.remove('online'); }
-            else { statusTextEl.textContent = 'был(а) в сети в ' + la.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}); statusTextEl.classList.remove('online'); }
-        }).catch(() => { statusTextEl.textContent = 'была недавно'; });
+
+            if (p.status === 'typing') {
+                statusTextEl.textContent = 'печатает...';
+                statusTextEl.classList.add('online');
+            } else if (p.status === 'recording') {
+                statusTextEl.textContent = 'записывает голосовое...';
+                statusTextEl.classList.add('online');
+            } else if (diffSec < 40) {
+                statusTextEl.textContent = '• в сети';
+                statusTextEl.classList.add('online');
+            } else if (diffSec < 300) {
+                statusTextEl.textContent = 'был(а) недавно';
+                statusTextEl.classList.remove('online');
+            } else {
+                statusTextEl.textContent = 'был(а) в сети в ' + la.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+                statusTextEl.classList.remove('online');
+            }
+        }).catch(() => {
+            statusTextEl.textContent = 'была недавно';
+        });
     }
 
     function markChatAsRead(chatName) {
         if (LocalStore.get('incognito', false) === true) return;
+
         if (currentChatType === 'contact') {
             fetch(SUPABASE_MSG_URL + "?chat_type=eq.contact&receiver=eq." + encodeURIComponent(currentActiveUser) + "&sender=eq." + encodeURIComponent(chatName) + "&is_read=eq.false", {
-                method: "PATCH", headers: HEADERS, body: JSON.stringify({ is_read: true })
+                method: "PATCH", headers: HEADERS,
+                body: JSON.stringify({ is_read: true })
             }).then(() => {
                 unreadByChat[chatName] = 0;
                 document.querySelectorAll('.chat-card').forEach(c => {
@@ -902,15 +1028,16 @@ document.addEventListener('DOMContentLoaded', async function() {
             }).catch(() => {});
         } else {
             fetch(SUPABASE_MSG_URL + "?chat_type=eq." + currentChatType + "&receiver=eq." + encodeURIComponent(chatName) + "&is_read=eq.false", {
-                method: "PATCH", headers: HEADERS, body: JSON.stringify({ is_read: true })
+                method: "PATCH", headers: HEADERS,
+                body: JSON.stringify({ is_read: true })
             }).then(() => { unreadByChat[chatName] = 0; }).catch(() => {});
         }
     }
 
     // =========================================================
-    // СООБЩЕНИЯ
+    // СООБЩЕНИЯ — сначала кэш, потом фоновое обновление
     // =========================================================
-    async function loadMessages() {
+    function loadMessages() {
         if (!activeChatTarget || !messagesScreen) return;
         if (settingsPanel && settingsPanel.style.display === 'flex') return;
 
@@ -926,11 +1053,11 @@ document.addEventListener('DOMContentLoaded', async function() {
 
         const keepForever = isKeepCacheForever();
 
+        // Мгновенно показываем кэш на первом открытии чата
         if (lastMessagesCount === -1) {
             const cachedInit = getMessagesFromCache(currentChatType, activeChatTarget);
             if (cachedInit.length > 0) {
-                const dec = await decryptMessageList(cachedInit, currentChatType, activeChatTarget);
-                renderMessages(dec, true);
+                renderMessages(cachedInit, true);
                 lastMessagesCount = cachedInit.length;
                 lastWasCacheOnly = true;
             }
@@ -947,7 +1074,7 @@ document.addEventListener('DOMContentLoaded', async function() {
 
         fetch(url, { method: "GET", headers: HEADERS_GET })
         .then(res => res.json())
-        .then(async (serverMessages) => {
+        .then(serverMessages => {
             if (!serverMessages || !Array.isArray(serverMessages)) return;
 
             const blocked = LocalStore.get('blocked_users', []);
@@ -958,20 +1085,25 @@ document.addEventListener('DOMContentLoaded', async function() {
             const cachedKeys = new Set(cachedNow.map(msgKey));
             const serverKeys = new Set(serverMessages.map(msgKey));
 
+            // «Новые с сервера» — то, чего не было в кэше, и это не наши отправления
             const newFromServer = serverMessages.filter(m =>
                 !cachedKeys.has(msgKey(m)) && m.sender !== currentActiveUser && !m.is_sending
             );
 
+            // Слияние
             let merged = keepForever ? mergeMessages(cachedNow, serverMessages) : mergeMessages([], serverMessages);
 
+            // Переносим «ещё отправляется», которых ещё нет на сервере
             const sendingMsgs = cachedNow.filter(m => m.is_sending && !serverKeys.has(msgKey(m)));
             if (sendingMsgs.length > 0) {
                 merged = merged.concat(sendingMsgs);
                 merged.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
             }
 
+            // Пишем в кэш (без временных «is_sending»)
             saveMessagesToCache(currentChatType, activeChatTarget, merged.filter(m => !m.is_sending));
 
+            // Уведомление о новом с сервера (только если уже что-то было)
             if (newFromServer.length > 0 && hadPreviousMessages) {
                 const lm = newFromServer[newFromServer.length - 1];
                 const chatOpen = !document.hidden && activeChatTarget === lm.receiver;
@@ -989,16 +1121,13 @@ document.addEventListener('DOMContentLoaded', async function() {
             const shouldAnimate = lastMessagesCount >= 0 && merged.length !== lastMessagesCount;
             lastMessagesCount = merged.length;
             lastWasCacheOnly = false;
-
-            const decrypted = await decryptMessageList(merged, currentChatType, activeChatTarget);
-            renderMessages(decrypted, false, shouldAnimate);
+            renderMessages(merged, false, shouldAnimate);
         })
-        .catch(async () => {
+        .catch(() => {
             const cachedNow = getMessagesFromCache(currentChatType, activeChatTarget);
             if (cachedNow.length > 0) {
                 if (lastMessagesCount === -1) {
-                    const dec = await decryptMessageList(cachedNow, currentChatType, activeChatTarget);
-                    renderMessages(dec, true);
+                    renderMessages(cachedNow, true);
                     lastMessagesCount = cachedNow.length;
                     lastWasCacheOnly = true;
                 }
@@ -1057,11 +1186,17 @@ document.addEventListener('DOMContentLoaded', async function() {
 
             let timeStr = formatMessageTime(msg.created_at);
             let ticks = '';
+            
             if (isMy) {
-                if (msg.is_sending) ticks = svgTickClock;
-                else if (msg.is_read) ticks = svgTickDouble;
-                else ticks = svgTickSingle;
+                if (msg.is_sending) {
+                    ticks = svgTickClock;
+                } else if (msg.is_read) {
+                    ticks = svgTickDouble;
+                } else {
+                    ticks = svgTickSingle;
+                }
             }
+            
             const metaHTML = `<div class="msg-meta-container"><span>${timeStr}</span>${ticks}</div>`;
 
             let contentHTML = '';
@@ -1092,22 +1227,27 @@ document.addEventListener('DOMContentLoaded', async function() {
         const blocked = LocalStore.get('blocked_users', []);
         const blockArr = Array.isArray(blocked) ? blocked : [];
         if (blockArr.includes(msg.sender)) return;
+
         const chatOpen = !document.hidden && activeChatTarget === msg.receiver;
         if (chatOpen) { playSound('message'); return; }
         if (isQuietHours()) return;
         if (LocalStore.get('notifications_enabled', true) === false) return;
 
-        const type = msg.chat_type === 'contact' ? 'personal' : msg.chat_type === 'group' ? 'groups' : 'channels';
+        const type = msg.chat_type === 'contact' ? 'personal'
+                   : msg.chat_type === 'group' ? 'groups'
+                   : 'channels';
         if (type === 'personal' && LocalStore.get('notify_personal', true) === false) return;
         if (type === 'groups' && LocalStore.get('notify_groups', true) === false) return;
         if (type === 'channels' && LocalStore.get('notify_channels', true) === false) return;
 
+        const title = 'Лето Мессенджер';
         const displaySender = getContactAlias(msg.sender);
-        const body = `${displaySender}: новое сообщение`;
-        MedianBridge.push('Лето Мессенджер', body, 'leto-' + msg.receiver);
+        const body = `${displaySender}: ${msg.type === 'text' ? msg.text : '📎 Вложение'}`;
+        MedianBridge.push(title, body, 'leto-' + msg.receiver);
 
         if (LocalStore.get('notifications_sound', true) !== false) playSound('message');
         if (LocalStore.get('notifications_vibrate', true) !== false) MedianBridge.vibrate(200);
+
         if (LocalStore.get('notifications_badge', true) !== false) {
             const total = Object.values(unreadByChat).reduce((a, b) => a + b, 0);
             MedianBridge.setBadge(total);
@@ -1126,37 +1266,57 @@ document.addEventListener('DOMContentLoaded', async function() {
     mediaFileInput.addEventListener('change', async function() {
         if (this.files.length === 0) return;
         const file = this.files[0];
+        
         const localBlobUrl = URL.createObjectURL(file);
         const tempMsg = {
-            id: 'temp_' + Date.now(), sender: currentActiveUser, receiver: activeChatTarget,
-            text: localBlobUrl, type: file.type.startsWith('image/') ? "image" : "file",
-            chat_type: currentChatType, is_read: false, is_sending: true, created_at: new Date().toISOString()
+            id: 'temp_' + Date.now(),
+            sender: currentActiveUser,
+            receiver: activeChatTarget,
+            text: localBlobUrl,
+            type: file.type.startsWith('image/') ? "image" : "file",
+            chat_type: currentChatType,
+            is_read: false,
+            is_sending: true, 
+            created_at: new Date().toISOString()
         };
+
         const currentMsgs = getMessagesFromCache(currentChatType, activeChatTarget);
         currentMsgs.push(tempMsg);
         renderMessages(currentMsgs, false, true);
         messagesScreen.scrollTop = messagesScreen.scrollHeight;
 
         const fileName = "chat_" + Date.now() + "." + file.name.split('.').pop();
+
         try {
             await fetch(MY_SUPABASE_URL + "/storage/v1/object/media/" + fileName, {
                 method: "POST",
-                headers: { "apikey": ANON_KEY, "Authorization": "Bearer " + ANON_KEY, "Content-Type": file.type },
+                headers: {
+                    "apikey": MY_SERVER_KEY,
+                    "Authorization": "Bearer " + MY_SERVER_KEY,
+                    "Content-Type": file.type
+                },
                 body: file
             });
+            
             const fullUrl = MY_SUPABASE_URL + "/storage/v1/object/public/media/" + fileName;
-            // Шифруем URL файла, чтобы никто не мог скачать его без ключа
-            const encUrl = await encryptChat(fullUrl, currentChatType, activeChatTarget);
             await fetch(SUPABASE_MSG_URL, {
                 method: "POST", headers: HEADERS,
                 body: JSON.stringify({
-                    sender: currentActiveUser, receiver: activeChatTarget, text: encUrl,
+                    sender: currentActiveUser,
+                    receiver: activeChatTarget,
+                    text: fullUrl,
                     type: file.type.startsWith('image/') ? "image" : "file",
-                    chat_type: currentChatType, is_read: false, created_at: tempMsg.created_at
+                    chat_type: currentChatType,
+                    is_read: false,
+                    created_at: tempMsg.created_at
                 })
             });
-            lastMessagesCount = -1; lastWasCacheOnly = false;
-            loadMessages();
+
+            await sendEmailNotification(tempMsg);
+            
+            lastMessagesCount = -1; 
+            lastWasCacheOnly = false;
+            loadMessages(); 
             playSound('sent');
         } catch (e) {
             alert("Ошибка отправки файла");
@@ -1171,6 +1331,7 @@ document.addEventListener('DOMContentLoaded', async function() {
             e.preventDefault();
             if (!activeChatTarget) return;
             if (micBtn.classList.contains('hidden-force')) return;
+
             if (!isRecording) {
                 navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
                     mediaRecorder = new MediaRecorder(stream);
@@ -1179,41 +1340,62 @@ document.addEventListener('DOMContentLoaded', async function() {
                     mediaRecorder.addEventListener("stop", async () => {
                         const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
                         const localVoiceUrl = URL.createObjectURL(audioBlob);
+                        
                         const tempMsg = {
-                            id: 'temp_voice_' + Date.now(), sender: currentActiveUser, receiver: activeChatTarget,
-                            text: localVoiceUrl, type: "voice", chat_type: currentChatType,
-                            is_read: false, is_sending: true, created_at: new Date().toISOString()
+                            id: 'temp_voice_' + Date.now(),
+                            sender: currentActiveUser,
+                            receiver: activeChatTarget,
+                            text: localVoiceUrl,
+                            type: "voice",
+                            chat_type: currentChatType,
+                            is_read: false,
+                            is_sending: true,
+                            created_at: new Date().toISOString()
                         };
+                        
                         const currentMsgs = getMessagesFromCache(currentChatType, activeChatTarget);
                         currentMsgs.push(tempMsg);
                         renderMessages(currentMsgs, false, true);
                         messagesScreen.scrollTop = messagesScreen.scrollHeight;
 
                         const audioName = "voice_" + Date.now() + ".webm";
+                        
                         try {
                             await fetch(MY_SUPABASE_URL + "/storage/v1/object/media/" + audioName, {
                                 method: "POST",
-                                headers: { "apikey": ANON_KEY, "Authorization": "Bearer " + ANON_KEY, "Content-Type": "audio/webm" },
+                                headers: {
+                                    "apikey": MY_SERVER_KEY,
+                                    "Authorization": "Bearer " + MY_SERVER_KEY,
+                                    "Content-Type": "audio/webm"
+                                },
                                 body: audioBlob
                             });
-                            const audioUrl = MY_SUPABASE_URL + "/storage/v1/object/public/media/" + audioName;
-                            const encUrl = await encryptChat(audioUrl, currentChatType, activeChatTarget);
+                            
                             await fetch(SUPABASE_MSG_URL, {
                                 method: "POST", headers: HEADERS,
                                 body: JSON.stringify({
-                                    sender: currentActiveUser, receiver: activeChatTarget, text: encUrl,
-                                    type: "voice", chat_type: currentChatType, is_read: false, created_at: tempMsg.created_at
+                                    sender: currentActiveUser,
+                                    receiver: activeChatTarget,
+                                    text: MY_SUPABASE_URL + "/storage/v1/object/public/media/" + audioName,
+                                    type: "voice",
+                                    chat_type: currentChatType,
+                                    is_read: false,
+                                    created_at: tempMsg.created_at
                                 })
                             });
-                            lastMessagesCount = -1; lastWasCacheOnly = false;
-                            loadMessages();
-                            playSound('sent');
+
+                            await sendEmailNotification(tempMsg);
+                            lastMessagesCount = -1; 
+                            lastWasCacheOnly = false;
+                            loadMessages(); 
+                            playSound('sent'); 
                         } catch (e) {
                             alert("Ошибка отправки голосового");
                             const msgs = getMessagesFromCache(currentChatType, activeChatTarget).filter(m => m.id !== tempMsg.id);
                             saveMessagesToCache(currentChatType, activeChatTarget, msgs);
                             renderMessages(msgs);
                         }
+                        
                         stream.getTracks().forEach(t => t.stop());
                         micBtn.classList.remove('recording');
                         setMyStatus(null);
@@ -1263,10 +1445,12 @@ document.addEventListener('DOMContentLoaded', async function() {
             const delId = selectedMsgData.id;
             fetch(SUPABASE_MSG_URL + "?id=eq." + delId, { method: "DELETE", headers: HEADERS_GET })
             .then(() => {
+                // Удаляем и из кэша, чтобы сообщение не вернулось при merge
                 const cache = getMessagesFromCache(currentChatType, activeChatTarget);
                 const filtered = cache.filter(m => m.id !== delId);
                 saveMessagesToCache(currentChatType, activeChatTarget, filtered);
-                lastMessagesCount = -1; lastWasCacheOnly = false;
+                lastMessagesCount = -1;
+                lastWasCacheOnly = false;
                 loadMessages();
             });
         });
@@ -1274,19 +1458,17 @@ document.addEventListener('DOMContentLoaded', async function() {
 
     const ctxEditBtn = document.getElementById('ctx-edit-msg');
     if (ctxEditBtn) {
-        ctxEditBtn.addEventListener('click', async function() {
+        ctxEditBtn.addEventListener('click', function() {
             if (!selectedMsgData) return;
             const newText = prompt("Редактировать:", selectedMsgData.text);
             if (!newText || newText.trim() === selectedMsgData.text) return;
-            const encText = await encryptChat(newText.trim(), currentChatType, activeChatTarget);
             fetch(SUPABASE_MSG_URL + "?id=eq." + selectedMsgData.id, {
                 method: "PATCH", headers: HEADERS,
-                body: JSON.stringify({ text: encText })
+                body: JSON.stringify({ text: newText.trim() })
             }).then(() => { lastMessagesCount = -1; lastWasCacheOnly = false; loadMessages(); });
         });
     }
 
-    // Модалка создания комнаты
     const createRoomModal    = document.getElementById('create-room-modal');
     const modalAvatarPreview = document.getElementById('modal-room-avatar-preview');
     const modalAvatarInput   = document.getElementById('modal-room-avatar-input');
@@ -1301,10 +1483,19 @@ document.addEventListener('DOMContentLoaded', async function() {
             if (!file) return;
             const ext = file.name.split('.').pop();
             const fileName = "room_avatar_" + Date.now() + "." + ext;
-            if (modalAvatarPreview) { modalAvatarPreview.textContent = '⏳'; modalAvatarPreview.style.backgroundImage = 'none'; }
+
+            if (modalAvatarPreview) {
+                modalAvatarPreview.textContent = '⏳';
+                modalAvatarPreview.style.backgroundImage = 'none';
+            }
+
             fetch(MY_SUPABASE_URL + "/storage/v1/object/media/" + fileName, {
                 method: "POST",
-                headers: { "apikey": ANON_KEY, "Authorization": "Bearer " + ANON_KEY, "Content-Type": file.type },
+                headers: {
+                    "apikey": MY_SERVER_KEY,
+                    "Authorization": "Bearer " + MY_SERVER_KEY,
+                    "Content-Type": file.type
+                },
                 body: file
             })
             .then(res => {
@@ -1319,7 +1510,10 @@ document.addEventListener('DOMContentLoaded', async function() {
             })
             .catch(() => {
                 alert('Не удалось загрузить аватар');
-                if (modalAvatarPreview) { modalAvatarPreview.textContent = '📷'; modalAvatarPreview.style.backgroundImage = 'none'; }
+                if (modalAvatarPreview) {
+                    modalAvatarPreview.textContent = '📷';
+                    modalAvatarPreview.style.backgroundImage = 'none';
+                }
                 pendingRoomAvatarUrl = null;
             });
         });
@@ -1330,23 +1524,26 @@ document.addEventListener('DOMContentLoaded', async function() {
             if (currentChatType === 'contact') {
                 const targetUsername = prompt("Введите юзернейм контакта:");
                 if (!targetUsername || targetUsername.trim().toLowerCase() === currentActiveUser) return;
-                const target = targetUsername.trim().toLowerCase();
-                (async () => {
-                    const encText = await encryptChat("👋 Диалог начат.", 'contact', target);
-                    await fetch(SUPABASE_MSG_URL, {
-                        method: "POST", headers: HEADERS,
-                        body: JSON.stringify({
-                            sender: currentActiveUser, receiver: target, text: encText,
-                            type: "text", chat_type: "contact", is_read: false, created_at: new Date().toISOString()
-                        })
-                    });
-                    loadChats();
-                })();
+                fetch(SUPABASE_MSG_URL, {
+                    method: "POST", headers: HEADERS,
+                    body: JSON.stringify({
+                        sender: currentActiveUser,
+                        receiver: targetUsername.trim().toLowerCase(),
+                        text: "👋 Диалог начат.",
+                        type: "text",
+                        chat_type: "contact",
+                        is_read: false,
+                        created_at: new Date().toISOString()
+                    })
+                }).then(() => { loadChats(); });
             } else {
                 const modalTitleEl = document.getElementById('create-room-modal-title');
                 if (modalTitleEl) modalTitleEl.textContent = currentChatType === 'group' ? "Создание группы" : "Создание канала";
                 pendingRoomAvatarUrl = null;
-                if (modalAvatarPreview) { modalAvatarPreview.textContent = '📷'; modalAvatarPreview.style.backgroundImage = 'none'; }
+                if (modalAvatarPreview) {
+                    modalAvatarPreview.textContent = '📷';
+                    modalAvatarPreview.style.backgroundImage = 'none';
+                }
                 if (modalAvatarInput) modalAvatarInput.value = '';
                 if (createRoomModal) createRoomModal.style.display = 'flex';
             }
@@ -1357,7 +1554,10 @@ document.addEventListener('DOMContentLoaded', async function() {
     if (modalCancelBtn) modalCancelBtn.addEventListener('click', () => {
         if (createRoomModal) createRoomModal.style.display = 'none';
         pendingRoomAvatarUrl = null;
-        if (modalAvatarPreview) { modalAvatarPreview.textContent = '📷'; modalAvatarPreview.style.backgroundImage = 'none'; }
+        if (modalAvatarPreview) {
+            modalAvatarPreview.textContent = '📷';
+            modalAvatarPreview.style.backgroundImage = 'none';
+        }
         if (modalAvatarInput) modalAvatarInput.value = '';
     });
 
@@ -1369,19 +1569,28 @@ document.addEventListener('DOMContentLoaded', async function() {
             const rName = rNameEl ? rNameEl.value.trim() : "";
             const rDesc = rDescEl ? rDescEl.value.trim() : "";
             if (!rName) { alert('Введите название'); return; }
+
             fetch(SUPABASE_ROOMS_URL, {
                 method: "POST", headers: HEADERS,
                 body: JSON.stringify({
-                    name: rName, description: rDesc, type: currentChatType, creator: currentActiveUser,
-                    members: [currentActiveUser], avatar_url: pendingRoomAvatarUrl || null,
-                    last_active: new Date().toISOString(), verified: false
+                    name: rName,
+                    description: rDesc,
+                    type: currentChatType,
+                    creator: currentActiveUser,
+                    members: [currentActiveUser],
+                    avatar_url: pendingRoomAvatarUrl || null,
+                    last_active: new Date().toISOString(),
+                    verified: false
                 })
             }).then(() => {
                 if (createRoomModal) createRoomModal.style.display = 'none';
                 if (rNameEl) rNameEl.value = "";
                 if (rDescEl) rDescEl.value = "";
                 pendingRoomAvatarUrl = null;
-                if (modalAvatarPreview) { modalAvatarPreview.textContent = '📷'; modalAvatarPreview.style.backgroundImage = 'none'; }
+                if (modalAvatarPreview) {
+                    modalAvatarPreview.textContent = '📷';
+                    modalAvatarPreview.style.backgroundImage = 'none';
+                }
                 loadChats();
                 openChatWorkspace(rName);
             }).catch(() => alert('Не удалось создать комнату'));
@@ -1399,19 +1608,30 @@ document.addEventListener('DOMContentLoaded', async function() {
         settingsAvatarInput.addEventListener('change', function() {
             const file = this.files[0];
             if (!file || !activeChatTarget) return;
+
             const ext = file.name.split('.').pop();
             const fileName = "room_avatar_" + Date.now() + "." + ext;
-            if (settingsAvatarPreview) { settingsAvatarPreview.textContent = '⏳'; settingsAvatarPreview.style.backgroundImage = 'none'; }
+
+            if (settingsAvatarPreview) {
+                settingsAvatarPreview.textContent = '⏳';
+                settingsAvatarPreview.style.backgroundImage = 'none';
+            }
+
             fetch(MY_SUPABASE_URL + "/storage/v1/object/media/" + fileName, {
                 method: "POST",
-                headers: { "apikey": ANON_KEY, "Authorization": "Bearer " + ANON_KEY, "Content-Type": file.type },
+                headers: {
+                    "apikey": MY_SERVER_KEY,
+                    "Authorization": "Bearer " + MY_SERVER_KEY,
+                    "Content-Type": file.type
+                },
                 body: file
             })
             .then(res => {
                 if (!res.ok) throw new Error('Ошибка загрузки');
                 const newUrl = MY_SUPABASE_URL + "/storage/v1/object/public/media/" + fileName;
                 return fetch(SUPABASE_ROOMS_URL + "?name=eq." + encodeURIComponent(activeChatTarget), {
-                    method: "PATCH", headers: HEADERS, body: JSON.stringify({ avatar_url: newUrl })
+                    method: "PATCH", headers: HEADERS,
+                    body: JSON.stringify({ avatar_url: newUrl })
                 }).then(() => newUrl);
             })
             .then(newUrl => {
@@ -1427,7 +1647,10 @@ document.addEventListener('DOMContentLoaded', async function() {
             })
             .catch(() => {
                 alert('Не удалось обновить аватар');
-                if (settingsAvatarPreview) { settingsAvatarPreview.textContent = '📷'; settingsAvatarPreview.style.backgroundImage = 'none'; }
+                if (settingsAvatarPreview) {
+                    settingsAvatarPreview.textContent = '📷';
+                    settingsAvatarPreview.style.backgroundImage = 'none';
+                }
             });
         });
     }
@@ -1458,8 +1681,9 @@ document.addEventListener('DOMContentLoaded', async function() {
                     const membersInfo = document.getElementById('members-info');
                     if (membersInfo) {
                         const m = rooms[0].members || [];
-                        if (currentChatType === 'channel') membersInfo.innerHTML = "";
-                        else {
+                        if (currentChatType === 'channel') {
+                            membersInfo.innerHTML = "";
+                        } else {
                             const displayMembers = m.map(u => getContactAlias(u));
                             membersInfo.innerHTML = `<strong>Участников:</strong> ${m.length}<br>${displayMembers.join(', ')}`;
                         }
@@ -1518,9 +1742,13 @@ document.addEventListener('DOMContentLoaded', async function() {
                     return fetch(SUPABASE_MSG_URL, {
                         method: "POST", headers: HEADERS,
                         body: JSON.stringify({
-                            sender: currentActiveUser, receiver: activeChatTarget,
-                            text: "/add_member:" + user, type: "text",
-                            chat_type: currentChatType, is_read: false, created_at: new Date().toISOString()
+                            sender: currentActiveUser,
+                            receiver: activeChatTarget,
+                            text: "/add_member:" + user,
+                            type: "text",
+                            chat_type: currentChatType,
+                            is_read: false,
+                            created_at: new Date().toISOString()
                         })
                     });
                 }).then(() => {
@@ -1538,7 +1766,9 @@ document.addEventListener('DOMContentLoaded', async function() {
         sendBtn.classList.remove('anim-btn-spin', 'anim-btn-fly');
         void sendBtn.offsetWidth;
         sendBtn.classList.add('anim-btn-' + anim);
-        setTimeout(function() { sendBtn.classList.remove('anim-btn-' + anim); }, 800);
+        setTimeout(function() {
+            sendBtn.classList.remove('anim-btn-' + anim);
+        }, 800);
     }
 
     async function handleSendMessage() {
@@ -1547,32 +1777,46 @@ document.addEventListener('DOMContentLoaded', async function() {
         if (!text || !activeChatTarget) return;
         if (mainMessageField.disabled) return;
 
-        const encText = await encryptChat(text, currentChatType, activeChatTarget);
-
         const tempMsg = {
             id: 'temp_text_' + Date.now(),
-            sender: currentActiveUser, receiver: activeChatTarget,
-            text: text, type: "text", chat_type: currentChatType,
-            is_read: false, is_sending: true, created_at: new Date().toISOString()
+            sender: currentActiveUser,
+            receiver: activeChatTarget,
+            text: text,
+            type: "text",
+            chat_type: currentChatType,
+            is_read: false,
+            is_sending: true,
+            created_at: new Date().toISOString()
         };
+
         const currentMsgs = getMessagesFromCache(currentChatType, activeChatTarget);
         currentMsgs.push(tempMsg);
         renderMessages(currentMsgs, false, true);
         messagesScreen.scrollTop = messagesScreen.scrollHeight;
+
         mainMessageField.value = "";
         clearTimeout(typingTimeout);
         isTypingAnnounced = false;
         setMyStatus(null);
+
         triggerSendAnimation();
 
         try {
             await fetch(SUPABASE_MSG_URL, {
                 method: "POST", headers: HEADERS,
                 body: JSON.stringify({
-                    sender: currentActiveUser, receiver: activeChatTarget, text: encText,
-                    type: "text", chat_type: currentChatType, is_read: false, created_at: tempMsg.created_at
+                    sender: currentActiveUser,
+                    receiver: activeChatTarget,
+                    text: text,
+                    type: "text",
+                    chat_type: currentChatType,
+                    is_read: false,
+                    created_at: tempMsg.created_at
                 })
             });
+
+            await sendEmailNotification(tempMsg);
+
             lastMessagesCount = -1;
             lastWasCacheOnly = false;
             loadMessages();
@@ -1592,9 +1836,15 @@ document.addEventListener('DOMContentLoaded', async function() {
         mainMessageField.addEventListener('input', function() {
             if (!activeChatTarget) return;
             if (currentChatType !== 'contact') return;
-            if (!isTypingAnnounced) { isTypingAnnounced = true; setMyStatus('typing'); }
+            if (!isTypingAnnounced) {
+                isTypingAnnounced = true;
+                setMyStatus('typing');
+            }
             clearTimeout(typingTimeout);
-            typingTimeout = setTimeout(() => { isTypingAnnounced = false; setMyStatus(null); }, 2000);
+            typingTimeout = setTimeout(() => {
+                isTypingAnnounced = false;
+                setMyStatus(null);
+            }, 2000);
         });
     }
 
@@ -1603,6 +1853,7 @@ document.addEventListener('DOMContentLoaded', async function() {
             filterButtons.forEach(b => b.classList.remove('active'));
             e.currentTarget.classList.add('active');
             currentChatType = e.currentTarget.getAttribute('data-type');
+            // Сброс, чтобы при переключении показать кэш заново
             if (chatsListTarget) chatsListTarget.innerHTML = '';
             loadChats();
         });
@@ -1628,38 +1879,31 @@ document.addEventListener('DOMContentLoaded', async function() {
             unreadByChat = {};
             arr.forEach(m => { unreadByChat[m.sender] = (unreadByChat[m.sender] || 0) + 1; });
 
-            const totalUnread = Object.values(unreadByChat).reduce((a, b) => a + b, 0);
-            MedianBridge.setBadge(totalUnread);
+            if (arr.length > 0) {
+                const last = arr[arr.length - 1];
+                const cnt = unreadByChat[last.sender] || 0;
+                const chatOpen = !document.hidden && activeChatTarget === last.sender;
+                const key = 'unread:' + last.sender + ':' + cnt;
+                if (!chatOpen && key !== lastToastKey) {
+                    lastToastKey = key;
+                    const senderName = getContactAlias(last.sender);
+                    showToast(cnt > 1
+                        ? `${cnt} новых сообщений от ${senderName}`
+                        : `Новое сообщение от ${senderName}`, last.sender);
+                }
+                if (LocalStore.get('notifications_badge', true) !== false) {
+                    MedianBridge.setBadge(arr.length);
+                }
+            } else {
+                lastToastKey = null;
+                if (LocalStore.get('notifications_badge', true) !== false) MedianBridge.setBadge(0);
+            }
+            if (currentChatType === 'contact') loadChats();
         }).catch(() => {});
     }
 
-    // Запуск периодического опроса непрочитанных сообщений (каждые 10 секунд)
-    if (globalUnreadInterval) clearInterval(globalUnreadInterval);
-    globalUnreadInterval = setInterval(pollGlobalUnread, 10000);
-    pollGlobalUnread();
+    globalUnreadInterval = setInterval(pollGlobalUnread, 15000);
 
-    // Первоначальная инициализация при загрузке страницы
-    loadChats();
     startPresenceLoop();
-
-    // Обработка изменения видимости вкладки для экономии ресурсов и актуализации данных
-    document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) {
-            updateMyPresence();
-            if (activeChatTarget) {
-                loadMessages(); // Обновляем сообщения, если открыт чат
-            } else {
-                loadChats(); // Обновляем список чатов, если мы в общем списке
-            }
-        }
-    });
-
-    // Очистка интервалов при закрытии/перезагрузке страницы (хорошая практика)
-    window.addEventListener('beforeunload', () => {
-        if (refreshInterval) clearInterval(refreshInterval);
-        if (presenceInterval) clearInterval(presenceInterval);
-        if (globalUnreadInterval) clearInterval(globalUnreadInterval);
-        setMyStatus(null); // Сбрасываем статус "в сети" при уходе
-    });
-
+    loadChats();
 });
