@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
+    <script src="proxy.js"></script>
     <link rel="icon" type="image/png" href="logo.png">
     <link rel="manifest" href="manifest.json">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -432,6 +433,68 @@
 
                 <h3 class="subsection-title">Очистить кэш</h3>
                 <button id="clear-cache-btn" class="btn btn-danger" type="button">Очистить весь кэш</button>
+            </div>
+        </section>
+
+        <section class="settings-section" data-section="proxy">
+            <button class="section-header" type="button">
+                <span class="section-icon">🌍</span>
+                <span class="section-title">Прокси-сервер</span>
+                <svg class="section-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+            </button>
+            <div class="section-body">
+                <style>
+                    #proxy-card{--c:#8e8e93;border:1.5px solid var(--border-color);border-radius:16px;background:var(--bg-input);padding:18px 16px;margin-bottom:12px;text-align:center}
+                    #proxy-card[data-state=on]{--c:#34c759}
+                    #proxy-card[data-state=wait]{--c:#ff9500}
+                    #proxy-card[data-state=error]{--c:#ff3b30}
+                    .proxy-route{display:flex;align-items:center;margin-bottom:14px}
+                    .proxy-node{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:20px;border:2px solid var(--c);flex:none}
+                    .proxy-line{flex:1;height:3px;background:linear-gradient(90deg,var(--c) 60%,transparent 0) 0 0/12px 3px}
+                    #proxy-card[data-state=wait] .proxy-line{animation:proxy-flow .6s linear infinite}
+                    @keyframes proxy-flow{to{background-position:12px 0}}
+                    @media (prefers-reduced-motion:reduce){#proxy-card .proxy-line{animation:none!important}}
+                    #proxy-title{display:block;font-size:18px;color:var(--c)}
+                    #proxy-status{display:block;font-size:13px;opacity:.7;margin-top:4px}
+                    #proxy-own{margin:12px 0}
+                    #proxy-own summary{cursor:pointer;padding:8px 0}
+                </style>
+                <div id="proxy-card" data-state="off" aria-live="polite">
+                    <div class="proxy-route" aria-hidden="true">
+                        <span class="proxy-node">📱</span><span class="proxy-line"></span>
+                        <span class="proxy-node">🌍</span><span class="proxy-line"></span>
+                        <span class="proxy-node">☀️</span>
+                    </div>
+                    <strong id="proxy-title">Напрямую</strong>
+                    <span id="proxy-status"></span>
+                </div>
+                <div class="toggle-row">
+                    <div class="toggle-info">
+                        <span class="toggle-label">При плохом соединении</span>
+                        <span class="toggle-hint">Подключить прокси, если Лето долго не отвечает</span>
+                    </div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="toggle-proxy-auto">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+                <div class="toggle-row">
+                    <div class="toggle-info">
+                        <span class="toggle-label">Всегда через прокси</span>
+                        <span class="toggle-hint">Все запросы идут через сервер</span>
+                    </div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="toggle-proxy">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+                <details id="proxy-own">
+                    <summary>Свой сервер</summary>
+                    <input type="url" id="proxy-url" class="field-input" placeholder="Оставьте пустым для сервера Лето" aria-label="Адрес своего сервера" autocomplete="off">
+                </details>
+                <button id="proxy-test-btn" class="btn btn-secondary btn-full" type="button">Проверить связь</button>
             </div>
         </section>
 
