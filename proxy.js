@@ -1,7 +1,7 @@
 // Прокси Лето. Подключать ПЕРВЫМ скриптом в <head> на каждой странице.
 (function () {
     // ↓↓↓ ВСТАВЬТЕ СЮДА АДРЕС СЕРВИСА С RENDER (без / в конце)
-    const DEFAULT_PROXY = 'https://leto-proxy.onrender.com';
+    const DEFAULT_PROXY = 'https://leto-proxy-ht28.onrender.com';
     const DIRECT = 'https://rvmtghettsndnnhdeasx.supabase.co';
 
     const clean = u => String(u || '').trim().replace(/\/+$/, '');
